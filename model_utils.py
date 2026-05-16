@@ -5,63 +5,72 @@ from tensorflow.keras.layers import LSTM, Dense, Dropout
 import matplotlib.pyplot as plt
 
 def preparar_janelas(dataset, lookback=24):
-    """Transforma o array normalizado em sequências 3D (X) e alvo (y)."""
+    """
+    O 'Fatiador' de Tempo:
+    Transforma a tabela gigante em blocos de 24h. 
+    A rede olha as últimas 24h (X) para tentar prever a chuva da hora seguinte (y).
+    """
     X, y = [], []
     for i in range(len(dataset) - lookback):
+        # Pega a fatia das últimas 24 horas com todas as variáveis
         X.append(dataset[i:(i + lookback), :])
-        y.append(dataset[i + lookback, 0]) # 0 = Precipitação
+        # O alvo (target) é sempre a chuva (coluna 0) da hora seguinte
+        y.append(dataset[i + lookback, 0]) 
     return np.array(X), np.array(y)
 
 def construir_lstm(shape_entrada):
-    """Define a arquitetura da rede neural."""
+    """
+    O Arquiteto do Cérebro:
+    Monta a estrutura da rede neural. Usamos duas camadas LSTM de 50 neurônios 
+    e Dropout de 20% para garantir que a rede não 'decore' os dados (overfitting).
+    """
     model = Sequential([
+        # Primeira camada: captura os padrões sequenciais
         LSTM(50, return_sequences=True, input_shape=shape_entrada),
-        Dropout(0.2),
+        Dropout(0.2), # Proteção contra decoreba
+        # Segunda camada: refina o entendimento da série temporal
         LSTM(50),
         Dropout(0.2),
+        # Saída: um único neurônio que cospe a predição da chuva
         Dense(1)
     ])
+    # Compilação: usamos 'adam' para ajustar os pesos e 'MSE' para medir o erro
     model.compile(optimizer='adam', loss='mean_squared_error')
     return model
 
 def converter_para_mm(valores_scaled, scaler):
     """
-    Transforma os dados de volta para a escala real (milímetros).
-    Lembre-se: o scaler foi treinado com 4 colunas!
+    Tradutor de Realidade (Dinâmico):
+    Converte os dados normalizados de volta para mm, 
+    detectando automaticamente o número de colunas do scaler.
     """
-    # Criamos o array 'dummy' com o mesmo número de colunas do treino (4)
-    dummy = np.zeros((len(valores_scaled), 4))
+    # Detecta quantas colunas o scaler original possui (ex: 5 agora)
+    n_features = scaler.n_features_in_
+    dummy = np.zeros((len(valores_scaled), n_features))
     
     # Injetamos os valores previstos na primeira coluna (Chuva)
     dummy[:, 0] = valores_scaled.flatten()
     
-    # Desfazemos a normalização usando o scaler original
+    # Desfazemos a normalização
     valores_reais = scaler.inverse_transform(dummy)[:, 0]
-    
     return valores_reais
 
 def avaliar_ano_2010(model, X_test, y_test, scaler, df_original):
-    # 1. Faz a previsão
+    """
+    Validação 2010 atualizada para N colunas.
+    """
     previsoes_scaled = model.predict(X_test)
     
-    # 2. Prepara para o Inverse Transform (precisa ter o mesmo shape das colunas originais)
-    # Criamos um "dummy" para preencher as outras 3 colunas e desfazer a normalização
-    dummy = np.zeros((len(previsoes_scaled), 4))
-    dummy[:, 0] = previsoes_scaled.flatten()
-    previsoes_mm = scaler.inverse_transform(dummy)[:, 0]
+    # Uso da nova lógica dinâmica para o inverse transform
+    previsoes_mm = converter_para_mm(previsoes_scaled, scaler)
+    real_mm = converter_para_mm(y_test, scaler)
     
-    dummy[:, 0] = y_test.flatten()
-    real_mm = scaler.inverse_transform(dummy)[:, 0]
-    
-    # 3. Criar DataFrame de comparação
-    # Pegamos os últimos índices do dataframe (que correspondem ao conjunto de teste)
+    # Organiza DataFrame de comparação
     indices_teste = df_original.index[-len(real_mm):]
     df_comp = pd.DataFrame({'Real': real_mm, 'Previsto': previsoes_mm}, index=indices_teste)
     
-    # 4. Agrupar por DIA (Soma da chuva nas 24h)
+    # Agrupamento Diário e Lógica de Acerto
     df_diario = df_comp.resample('D').sum()
-    
-    # 5. Lógica de "Acerto" (Consideramos que choveu se passou de 0.5mm)
     limiar = 0.5
     df_diario['Acertou'] = (
         ((df_diario['Real'] > limiar) & (df_diario['Previsto'] > limiar)) | 
@@ -70,20 +79,21 @@ def avaliar_ano_2010(model, X_test, y_test, scaler, df_original):
     
     acertos = df_diario['Acertou'].sum()
     total_dias = len(df_diario)
-    porcentagem = (acertos / total_dias) * 100
-    
-    print(f"\n--- VALIDAÇÃO 2010 ---")
-    print(f"Total de Dias Analisados: {total_dias}")
-    print(f"Dias de 'Acerto Crítico' (Chuva/Sol): {acertos}")
-    print(f"Acurácia Geral: {porcentagem:.2f}%")
+    print(f"\n--- VALIDAÇÃO 2010 (Com Radiação) ---")
+    print(f"Acurácia Geral: {(acertos / total_dias) * 100:.2f}%")
     
     return df_diario
 
 def plotar_historico(history):
+    """
+    O Raio-X do Aprendizado:
+    Gera o gráfico de 'Loss' para provar que a rede aprendeu. 
+    Essencial para a seção de Resultados do seu artigo científico.
+    """
     plt.figure(figsize=(10, 6))
     plt.plot(history.history['loss'], label='Erro no Treino (Loss)')
     plt.plot(history.history['val_loss'], label='Erro no Teste (Val_Loss)')
-    plt.title('Progresso do Aprendizado da LSTM')
+    plt.title('Progresso do Aprendizado da LSTM - Chuva Salvador')
     plt.xlabel('Épocas')
     plt.ylabel('Erro (MSE)')
     plt.legend()
